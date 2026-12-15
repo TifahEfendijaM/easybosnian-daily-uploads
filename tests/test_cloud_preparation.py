@@ -106,6 +106,36 @@ class CloudPreparationTests(unittest.TestCase):
                 prepare.assert_not_called()
                 store.return_value.save_content.assert_not_called()
 
+    def test_quiz_block_reports_local_location_and_never_stages_or_dispatches_again(self):
+        from easybosnian.research_context import DraftCheckError
+        for diagnostic, expected in (
+                ('quiz answer secrecy in caption', 'quiz answer secrecy in caption'),
+                ('draft JSON could not be read or was not saved', 'The answer-secrecy review did not pass'),
+                (None, 'The answer-secrecy review did not pass')):
+            with self.subTest(diagnostic=diagnostic), tempfile.TemporaryDirectory() as temp:
+                root=Path(temp); (root/'docs').mkdir()
+                (root/'docs/cloud-agent-task.md').write_text('Prepare {{DATE}}')
+
+                def agent(prompt):
+                    directory=root/'build/preparation'
+                    self.assertTrue(directory.is_dir())
+                    self.assertEqual(directory.stat().st_mode & 0o777,0o700)
+                    return '{"status":"blocked","reason":"quiz_secrecy"}'
+
+                with patch('easybosnian.cloud_prepare.ROOT',root), patch.dict(os.environ,{'GITHUB_EVENT_PATH':''}), patch(
+                        'easybosnian.cloud_prepare.require_publishing'), patch('easybosnian.cloud_prepare.check_infrastructure'), patch(
+                        'easybosnian.cloud_prepare.Store') as store, patch('easybosnian.cloud_prepare.run_codex',side_effect=agent) as run, patch(
+                        'easybosnian.cloud_prepare.check_draft',side_effect=DraftCheckError(diagnostic) if diagnostic else None) as check, patch(
+                        'easybosnian.cloud_prepare.failure',return_value='safe failure') as failure, patch('easybosnian.cloud_prepare.prepare') as prepare:
+                    store.return_value.history.return_value={'project':PROJECT,'days':[]}
+                    with self.assertRaisesRegex(RuntimeError,'cloud ChatGPT research/review'):
+                        cloud_run('daily',batch_target='none')
+                    self.assertIn(expected,str(failure.call_args.args[2]))
+                    run.assert_called_once()
+                    check.assert_called_once()
+                    prepare.assert_not_called()
+                    store.return_value.save_content.assert_not_called()
+
     def test_verify_only_reads_history_and_writes_private_probe(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
