@@ -26,7 +26,7 @@ AGENT_FAILURES = {
     "research_sources": "Reliable source opening or Bosnian research was incomplete; review source access before deliberately running daily mode.",
     "semantic_novelty": "A ChatGPT-selected theme or word could not be verified as semantically new against history. Explicit custom and retained choices may repeat.",
     "text_fit": "The reviewed text did not pass measured fit; revise the unreserved draft without truncation.",
-    "quiz_secrecy": "The answer-secrecy review did not pass; revise the unreserved draft before saving it.",
+    "quiz_secrecy": "The answer-secrecy review did not pass; revise the private draft and run check-draft again before marking it ready.",
     "design_review": "The shared palette, card layouts or FLUX prompt review was incomplete.",
     "file_access": "The research agent could not read or write its permitted workspace files; inspect the cloud file-access check.",
     "validation": "The research agent could not validate the unreserved draft; inspect the package contract and validation tools.",
@@ -267,7 +267,11 @@ def cloud_run(mode, selection='new', custom_theme='', custom_words=None, custom_
                 # Reuse published content privately; preview never writes history.
                 package=dict(existing['content'],batch_id=plan['batch_id']);validate(package);fit_check(package)
             else:
-                stage='cloud ChatGPT research/review';draft=ROOT/f'build/preparation/{date}.json';draft.unlink(missing_ok=True)
+                stage='cloud ChatGPT research/review';draft=ROOT/f'build/preparation/{date}.json'
+                if draft.parent.is_symlink():
+                    raise ValueError('The private draft directory cannot be a symbolic link')
+                draft.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                draft.unlink(missing_ok=True)
                 # One independent, uniform draw for this research attempt. Do
                 # not redraw after failure; genuinely binary questions use two.
                 chosen['quiz_option_target']=(chosen['previous']['private_review'].get('quiz_choice_review',{}).get('target',
@@ -281,14 +285,22 @@ def cloud_run(mode, selection='new', custom_theme='', custom_words=None, custom_
                 try:
                     require_agent_ready(response)
                 except AgentBlocked as error:
-                    if error.reason not in ('validation', 'text_fit'):
+                    if error.reason not in ('validation', 'text_fit', 'quiz_secrecy'):
                         raise
                     try:
                         check_draft(dict(context, history=history, selection=chosen), draft)
                     except DraftCheckError as check:
-                        raise DraftCheckError(str(check)) from None
-                    raise DraftCheckError('the draft passed local checks, but the agent did not confirm its review') from None
-                if not draft.is_file(): raise ValueError('ChatGPT returned ready without creating the required draft')
+                        # A semantic review can find a leak the deterministic
+                        # checks cannot. Do not replace that reason with a
+                        # missing-file or unrelated validation message.
+                        if error.reason != 'quiz_secrecy' or str(check).startswith('quiz answer secrecy'):
+                            raise DraftCheckError(str(check)) from None
+                    else:
+                        if error.reason != 'quiz_secrecy':
+                            raise DraftCheckError('the draft passed local checks, but the agent did not confirm its review') from None
+                    raise error from None
+                if draft.is_symlink() or draft.parent.is_symlink() or not draft.is_file():
+                    raise ValueError('ChatGPT returned ready without creating the required regular draft file')
                 package=read_json(draft)
                 if any(key in package for key in ('background_source','background_sources','rendered_sources')):
                     raise ValueError('Photo provenance must be assigned by the trusted wrapper')

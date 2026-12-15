@@ -17,6 +17,7 @@ from easybosnian.artwork import artwork
 from easybosnian.hybrid import default_plan
 from easybosnian.cloud_prepare import cloud_run
 from easybosnian.http import SafeError
+from easybosnian.research_context import DraftCheckError, check_draft
 from test_project import reviewed_fixture
 
 A='b-'+'a'*32
@@ -101,13 +102,32 @@ class PhotoReuseTests(unittest.TestCase):
         from easybosnian.core import ROOT as REAL_ROOT
         with tempfile.TemporaryDirectory() as temp,contextlib.ExitStack() as stack:
             root=Path(temp);(root/'docs').mkdir();(root/'docs/cloud-agent-task.md').write_text('Prepare {{DATE}}')
+            (root/'data').symlink_to(REAL_ROOT/'data',target_is_directory=True)
+            for word in self.old['words']:
+                word['bosnian_level']='A2'
             store=self.store();store.history.return_value=self.history
             def agent(prompt,**kwargs):
                 self.assertEqual(len(kwargs['images']),3)
                 self.assertTrue(all(Path(p).read_bytes()==photo() for p in kwargs['images']))
                 package=fresh(self.old)
-                package['cards'][0]['quiz_format']=read_json(root/'build/preparation-context.json')['selection']['quiz_format_target']
-                write_json(root/f'build/preparation/{self.old["date"]}.json',package)
+                context=read_json(root/'build/preparation-context.json')
+                quiz,lesson,word=package['cards']
+                quiz.update(quiz_format=context['selection']['quiz_format_target'],
+                            question='Which object keeps you dry in the rain?',question_language='en')
+                lesson.update(body='Check the clouds before going outside.',body_language='en')
+                word.update(body='Drops of water falling from clouds.',body_language='en')
+                package['private_review'].update(language_policy_checked=True,
+                    quiz_choice_review={'target':3,'binary':False,'reason':'Three distinct objects make a concrete quiz.'})
+                package['caption_language']='en'
+                caption='Try these A2 level words for a rainy day.\nPractise more with EasyBosnian.\n👉easybosnian.com'
+                draft=root/f'build/preparation/{self.old["date"]}.json'
+                package['caption']='The picture shows an umbrella. '+caption
+                write_json(draft,package)
+                with self.assertRaisesRegex(DraftCheckError,'quiz answer secrecy in caption'):
+                    check_draft(context,draft)
+                package['caption']=caption
+                write_json(draft,package)
+                check_draft(context,draft)
                 return '{"status":"ready","reason":"none"}'
             for module in ('cloud_prepare','photo_reuse','cli'):
                 stack.enter_context(patch('easybosnian.'+module+'.ROOT',root))
@@ -115,8 +135,11 @@ class PhotoReuseTests(unittest.TestCase):
             stack.enter_context(patch('easybosnian.cloud_prepare.Store',return_value=store))
             stack.enter_context(patch('easybosnian.cloud_prepare.select_run_level',return_value='A2'))
             stack.enter_context(patch('easybosnian.cloud_prepare.run_codex',side_effect=agent))
-            for name in ('check_infrastructure','require_publishing','validate','fit_check','prepare'):
+            stack.enter_context(patch('easybosnian.cloud_prepare.secrets.choice',return_value=3))
+            stack.enter_context(patch('easybosnian.cloud_prepare.quiz_format_target',return_value='other'))
+            for name in ('check_infrastructure','require_publishing','prepare'):
                 stack.enter_context(patch('easybosnian.cloud_prepare.'+name))
+            stack.enter_context(patch('easybosnian.notify.gh'))
             result=cloud_run('daily','same_images')
             self.assertEqual(result['date'],self.old['date']);self.assertEqual(result['batch_id'],A)
             staged=read_json(root/'build/reviewed-content.secret')['content']

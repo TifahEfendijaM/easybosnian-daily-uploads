@@ -84,6 +84,16 @@ class CustomWordFallbackTests(unittest.TestCase):
             write_json(draft,package)
             with patch('easybosnian.cli.ROOT',root):
                 check_draft(context,draft)
+            original=package['caption']
+            package['caption']='Na nivou B1 razgovaramo o državnom prazniku. Status države.\nIstraži nove riječi na EasyBosnian.\n👉easybosnian.com'
+            write_json(draft,package)
+            with self.assertRaisesRegex(DraftCheckError,'quiz answer secrecy in caption') as failure:
+                check_draft(context,draft)
+            self.assertNotIn('Status države',str(failure.exception))
+            package['caption']=original
+            write_json(draft,package)
+            with patch('easybosnian.cli.ROOT',root):
+                check_draft(context,draft)
             quiz['quiz_format']='visual_identification'
             write_json(draft,package)
             with self.assertRaisesRegex(DraftCheckError,'quiz format'):

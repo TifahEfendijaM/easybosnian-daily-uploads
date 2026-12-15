@@ -79,6 +79,8 @@ DRAFT_CHECK_DETAILS = {
     'Quiz option count must follow its random target or reviewed binary exception': 'assigned quiz answer count',
     'Quiz answer or identifying hint leaks into other cards, caption, hashtags or alt text': 'quiz answer secrecy',
     'Quiz question reveals the answer': 'quiz answer secrecy in the question',
+    'Public caption identifies an answer letter': 'quiz answer secrecy in the caption',
+    'Public text identifies the yes/no answer': 'quiz answer secrecy in public copy',
     'Theme, word, alias or close variant repeats history content': 'full-history novelty',
     'A required editorial check is incomplete': 'required editorial review',
     'New captions need the actual lesson CEFR level/range naturally in their reviewed language': 'caption difficulty and language',
@@ -89,7 +91,7 @@ DRAFT_CHECK_DETAILS = {
 def check_draft(context, draft):
     from .cli import fit_check
     from .selection import check_selection, novelty_history, word_levels
-    from .validate import validate
+    from .validate import QuizSecrecyError, validate
 
     stage = 'draft JSON could not be read or was not saved'
     try:
@@ -118,6 +120,8 @@ def check_draft(context, draft):
         fit_check(package)
     except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
         detail = DRAFT_CHECK_DETAILS.get(str(error), stage)
+        if isinstance(error, QuizSecrecyError):
+            detail = 'quiz answer secrecy in ' + error.location
         if str(error).startswith('Content schema check failed at '):
             detail = 'content schema'
         raise DraftCheckError(detail) from error

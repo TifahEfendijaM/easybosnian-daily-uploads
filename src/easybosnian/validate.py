@@ -15,12 +15,26 @@ def instructional(card):
     return [card["body"], *([card["example"]] if card.get("example") else [])]
 
 
+def public_text_parts(package):
+    """Label public copy without ever including private answer text in errors."""
+    parts = [("caption", package["caption"])]
+    parts.extend(("hashtags", tag) for tag in package["hashtags"])
+    if any(c.get("example") for c in package["cards"]):
+        parts.append(("example label", "PRIMJER"))
+    parts.extend((c["kind"] + " alt text", c.get("alt_text", "")) for c in package["cards"])
+    parts.extend((c["kind"] + " card", " ".join([c.get("heading", ""), *instructional(c)]))
+                 for c in package["cards"] if c["kind"] != "quiz")
+    return parts
+
+
 def public_text(package):
-    parts = [package["caption"], *package["hashtags"]]
-    if any(c.get("example") for c in package["cards"]): parts.append("PRIMJER")
-    parts.extend(c.get("alt_text", "") for c in package["cards"])
-    parts.extend(" ".join([c.get("heading", ""), *instructional(c)]) for c in package["cards"] if c["kind"] != "quiz")
-    return " ".join(parts)
+    return " ".join(value for _, value in public_text_parts(package))
+
+
+class QuizSecrecyError(ValueError):
+    def __init__(self, location):
+        self.location = location
+        super().__init__("Quiz answer or identifying hint leaks into other cards, caption, hashtags or alt text")
 
 
 def normalise(text):
@@ -130,8 +144,13 @@ def validate(package, history=None, include_today=False, require_website_footer=
     for answer in banned:
         # Da/ne are ordinary Bosnian words, not identifying clues by themselves.
         if binary and normalise(answer) in {"da", "ne"}: continue
-        if re.search(r"(?<!\w)" + re.escape(normalise(answer)) + r"(?!\w)", outside_quiz):
-            raise ValueError("Quiz answer or identifying hint leaks into other cards, caption, hashtags or alt text")
+        pattern = re.compile(r"(?<!\w)" + re.escape(normalise(answer)) + r"(?!\w)")
+        if pattern.search(outside_quiz):
+            # Keep the existing joined-text check, including matches that span
+            # fields. Only a fixed field label, never the matched text, is reported.
+            location = next((label for label, value in public_text_parts(package)
+                             if pattern.search(normalise(value))), "combined public copy")
+            raise QuizSecrecyError(location)
     caption = normalise(package["caption"])
     if require_caption_level:
         expected=set(caption_levels(package))
